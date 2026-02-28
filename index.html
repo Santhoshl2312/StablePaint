@@ -1,0 +1,686 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-fullscreen">
+<meta name="theme-color" content="#1a1a1f">
+<link rel="manifest" href="manifest.json">
+<title>ProPainter</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; touch-action:none; user-select:none; -webkit-user-select:none; }
+  :root {
+    --tb:54px; --bg:#1a1a1f; --bar:#26262d; --border:#3a3a44;
+    --accent:#5a82c8; --text:#d8d8e0; --sub:#777788; --btn:#32323c;
+    --panel-w:220px;
+  }
+  html,body { width:100%; height:100%; overflow:hidden; background:var(--bg);
+    font-family:'SF Pro Display','Segoe UI',system-ui,sans-serif; }
+
+  /* ── Canvas area ── */
+  #wrap { position:absolute; top:var(--tb); left:0; right:0; bottom:0; overflow:hidden; }
+  canvas { position:absolute; top:0; left:0; }
+  #baseCanvas { background:#fff; }
+  #tempCanvas { background:transparent; pointer-events:none; }
+
+  /* ── Top toolbar — action buttons only ── */
+  #toolbar {
+    position:fixed; top:0; left:0; right:0; height:var(--tb);
+    background:var(--bar); border-bottom:1px solid var(--border);
+    display:flex; align-items:center; padding:0 12px; gap:10px;
+    z-index:100;
+  }
+  #toolbar-title {
+    font-size:13px; font-weight:600; color:var(--text);
+    letter-spacing:.04em; flex:1;
+  }
+  .btn {
+    padding:7px 14px; border-radius:6px; border:1px solid var(--border);
+    background:var(--btn); color:var(--text); font-size:12px;
+    cursor:pointer; white-space:nowrap; flex-shrink:0; transition:background .12s;
+    touch-action:manipulation;
+  }
+  .btn:active { background:#44445a; }
+  .btn.active { background:var(--accent); border-color:var(--accent); color:#fff; }
+  #colorBtn { width:32px; height:32px; padding:0; border-radius:50%;
+    border:2.5px solid rgba(255,255,255,.4); cursor:pointer; flex-shrink:0;
+    touch-action:manipulation; }
+  #menuToggle {
+    width:36px; height:36px; border-radius:8px; border:1px solid var(--border);
+    background:var(--btn); color:var(--text); font-size:18px; cursor:pointer;
+    display:flex; align-items:center; justify-content:center; flex-shrink:0;
+    touch-action:manipulation; transition:background .12s;
+  }
+  #menuToggle.open { background:var(--accent); border-color:var(--accent); }
+
+  /* ── Side panel ── */
+  #sidePanel {
+    position:fixed; top:var(--tb); right:0; bottom:0;
+    width:var(--panel-w);
+    background:#22222a;
+    border-left:1px solid var(--border);
+    display:flex; flex-direction:column; gap:0;
+    z-index:90;
+    transform:translateX(100%);
+    transition:transform .25s cubic-bezier(.4,0,.2,1);
+    overflow-y:auto; overflow-x:hidden;
+    scrollbar-width:thin; scrollbar-color:var(--border) transparent;
+  }
+  #sidePanel.open { transform:translateX(0); }
+
+  .panel-section {
+    padding:14px 16px 10px;
+    border-bottom:1px solid var(--border);
+  }
+  .panel-section:last-child { border-bottom:none; }
+  .section-title {
+    font-size:9px; color:var(--sub); text-transform:uppercase;
+    letter-spacing:.1em; margin-bottom:14px; font-weight:600;
+  }
+
+  .slider-row {
+    display:flex; flex-direction:column; gap:5px; margin-bottom:14px;
+  }
+  .slider-row:last-child { margin-bottom:0; }
+  .slider-label {
+    display:flex; justify-content:space-between; align-items:center;
+  }
+  .slider-label span:first-child { font-size:11px; color:var(--text); }
+  .slider-label span:last-child  { font-size:11px; color:var(--accent);
+    font-variant-numeric:tabular-nums; min-width:42px; text-align:right; }
+
+  input[type=range] {
+    -webkit-appearance:none; appearance:none; width:100%; height:4px;
+    background:var(--border); border-radius:2px; outline:none; cursor:pointer;
+    touch-action:none;
+  }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance:none; width:20px; height:20px; border-radius:50%;
+    background:var(--accent); border:2px solid #fff; cursor:pointer;
+  }
+
+  /* ── Color Picker overlay ── */
+  #pickerOverlay { display:none; position:fixed; inset:0; background:rgba(0,0,0,.65);
+    z-index:200; align-items:center; justify-content:center; }
+  #pickerOverlay.open { display:flex; }
+  #pickerBox { background:#2a2a34; border-radius:16px; padding:18px 18px 14px;
+    width:min(300px,92vw); display:flex; flex-direction:column; gap:12px; }
+  #pickerBox h3 { color:var(--text); font-size:13px; font-weight:500; }
+  #svCanvas { border-radius:8px; width:100%; height:180px; display:block; cursor:crosshair; touch-action:none; }
+  .hue-row { display:flex; align-items:center; gap:8px; }
+  .hue-row label { font-size:9px; color:var(--sub); text-transform:uppercase; flex-shrink:0; }
+  .hue-row input { flex:1; }
+  .swatches { display:flex; gap:7px; flex-wrap:wrap; }
+  .sw { width:26px; height:26px; border-radius:50%; cursor:pointer;
+    border:2px solid transparent; flex-shrink:0; transition:transform .1s;
+    touch-action:manipulation; }
+  .sw:active { transform:scale(1.25); }
+  #previewSwatch { width:100%; height:24px; border-radius:6px; }
+  .picker-btns { display:flex; gap:8px; }
+  .picker-btns button { flex:1; padding:10px; border-radius:8px; border:none;
+    font-size:13px; cursor:pointer; touch-action:manipulation; }
+  #cancelPicker { background:var(--btn); color:var(--text); }
+  #okPicker { background:var(--accent); color:#fff; font-weight:600; }
+
+  /* ── Cursor ── */
+  #cursor { position:fixed; pointer-events:none; z-index:300; border:1.5px solid rgba(0,0,0,.6);
+    border-radius:50%; transform:translate(-50%,-50%); display:none;
+    box-shadow:0 0 0 1px rgba(255,255,255,.4); }
+</style>
+</head>
+<body>
+
+<!-- ── Top toolbar ── -->
+<div id="toolbar">
+  <span id="toolbar-title">ProPainter</span>
+  <button class="btn" id="eraserBtn">Eraser</button>
+  <button id="colorBtn"></button>
+  <button class="btn" id="clearBtn">Clear</button>
+  <button id="menuToggle" title="Settings">☰</button>
+</div>
+
+<!-- ── Side panel ── -->
+<div id="sidePanel">
+
+  <div class="panel-section">
+    <div class="section-title">Brush</div>
+    <div class="slider-row">
+      <div class="slider-label"><span>Size</span><span id="sizeVal">15</span></div>
+      <input type="range" id="sizeSlider" min="1" max="80" value="15" step="1">
+    </div>
+    <div class="slider-row">
+      <div class="slider-label"><span>Opacity</span><span id="opacityVal">70%</span></div>
+      <input type="range" id="opacitySlider" min="1" max="100" value="70" step="1">
+    </div>
+  </div>
+
+  <div class="panel-section">
+    <div class="section-title">Smoothing</div>
+    <div class="slider-row">
+      <div class="slider-label"><span>Smooth</span><span id="smoothVal">0.015</span></div>
+      <input type="range" id="smoothSlider" min="1" max="100" value="15" step="1">
+    </div>
+    <div class="slider-row">
+      <div class="slider-label"><span>Predict</span><span id="predictVal">1.9</span></div>
+      <input type="range" id="predictSlider" min="0" max="50" value="19" step="1">
+    </div>
+  </div>
+
+  <div class="panel-section">
+    <div class="section-title">One Euro Filter</div>
+    <div class="slider-row">
+      <div class="slider-label"><span>Min Cutoff</span><span id="mincutVal">0.148</span></div>
+      <input type="range" id="mincutSlider" min="1" max="500" value="74" step="1">
+    </div>
+    <div class="slider-row">
+      <div class="slider-label"><span>Beta</span><span id="betaVal">0.000</span></div>
+      <input type="range" id="betaSlider" min="0" max="500" value="0" step="1">
+    </div>
+  </div>
+
+</div>
+
+<div id="wrap">
+  <canvas id="baseCanvas"></canvas>
+  <canvas id="tempCanvas"></canvas>
+</div>
+
+<div id="cursor"></div>
+
+<div id="pickerOverlay">
+  <div id="pickerBox">
+    <h3>Brush Color</h3>
+    <canvas id="svCanvas"></canvas>
+    <div class="hue-row">
+      <label>Hue</label>
+      <input type="range" id="hueSlider" min="0" max="359" value="0" step="1">
+    </div>
+    <div id="previewSwatch"></div>
+    <div class="swatches">
+      <div class="sw" style="background:#1a1a1a"        data-hex="#1a1a1a"></div>
+      <div class="sw" style="background:#e03030"        data-hex="#e03030"></div>
+      <div class="sw" style="background:#e07020"        data-hex="#e07020"></div>
+      <div class="sw" style="background:#d4b000"        data-hex="#d4b000"></div>
+      <div class="sw" style="background:#30a030"        data-hex="#30a030"></div>
+      <div class="sw" style="background:#2080d0"        data-hex="#2080d0"></div>
+      <div class="sw" style="background:#9040d0"        data-hex="#9040d0"></div>
+      <div class="sw" style="background:#c04080"        data-hex="#c04080"></div>
+      <div class="sw" style="background:#ffffff;border-color:#555" data-hex="#ffffff"></div>
+    </div>
+    <div class="picker-btns">
+      <button id="cancelPicker">Cancel</button>
+      <button id="okPicker">OK</button>
+    </div>
+  </div>
+</div>
+
+<script>
+'use strict';
+
+// ── One Euro Filter ────────────────────────────────────────────────────
+class OneEuroFilter {
+  constructor(minCutoff=1.0, beta=0.0, dCutoff=1.0) {
+    this.minCutoff=minCutoff; this.beta=beta; this.dCutoff=dCutoff;
+    this._x=null; this._dx=0; this._lastT=null;
+  }
+  reset() { this._x=null; this._dx=0; this._lastT=null; }
+  static _alpha(c,dt) { const tau=1/(2*Math.PI*c); return 1/(1+tau/dt); }
+  filter(x, t) {
+    if (this._lastT===null) { this._x=x; this._lastT=t; return x; }
+    const dt = Math.max(t-this._lastT, 1e-6);
+    this._lastT = t;
+    const dx  = (x-this._x)/dt;
+    const ad  = OneEuroFilter._alpha(this.dCutoff, dt);
+    this._dx  += ad*(dx-this._dx);
+    const a   = OneEuroFilter._alpha(this.minCutoff+this.beta*Math.abs(this._dx), dt);
+    this._x   += a*(x-this._x);
+    return this._x;
+  }
+}
+
+// ── Canvas / viewport setup ────────────────────────────────────────────
+const wrap      = document.getElementById('wrap');
+const baseCanvas= document.getElementById('baseCanvas');
+const tempCanvas= document.getElementById('tempCanvas');
+const bCtx      = baseCanvas.getContext('2d');
+const tCtx      = tempCanvas.getContext('2d');
+const DPR       = window.devicePixelRatio || 1;
+const TB        = 54; // toolbar height px
+
+// ── Side panel toggle ──────────────────────────────────────────────────
+const sidePanel  = document.getElementById('sidePanel');
+const menuToggle = document.getElementById('menuToggle');
+menuToggle.addEventListener('click', () => {
+  sidePanel.classList.toggle('open');
+  menuToggle.classList.toggle('open');
+});
+// Tap on canvas closes panel
+wrap.addEventListener('touchstart', () => {
+  if (sidePanel.classList.contains('open')) {
+    sidePanel.classList.remove('open');
+    menuToggle.classList.remove('open');
+  }
+}, { passive: true, capture: false });
+
+// Viewport transform (for zoom/pan)
+const vp = { x:0, y:0, scale:1.0 };
+
+function canvasW() { return wrap.clientWidth; }
+function canvasH() { return wrap.clientHeight; }
+
+function resizeCanvases() {
+  const w = canvasW(), h = canvasH();
+  [baseCanvas, tempCanvas].forEach(c => {
+    c.style.width  = w+'px';
+    c.style.height = h+'px';
+    c.width  = Math.round(w*DPR);
+    c.height = Math.round(h*DPR);
+  });
+  bCtx.scale(DPR,DPR);
+  tCtx.scale(DPR,DPR);
+  redrawBase();
+}
+window.addEventListener('resize', resizeCanvases);
+
+// The "document" is a fixed-size offscreen image
+const DOC_W = 3000, DOC_H = 2000;
+const docCanvas = document.createElement('canvas');
+docCanvas.width = DOC_W; docCanvas.height = DOC_H;
+const docCtx = docCanvas.getContext('2d');
+docCtx.fillStyle = '#fff'; docCtx.fillRect(0,0,DOC_W,DOC_H);
+
+// Temp stroke layer (same size as doc)
+const strokeCanvas = document.createElement('canvas');
+strokeCanvas.width = DOC_W; strokeCanvas.height = DOC_H;
+const sCtx = strokeCanvas.getContext('2d');
+
+function redrawBase() {
+  const w=canvasW(), h=canvasH();
+  bCtx.save();
+  bCtx.clearRect(0,0,w,h);
+  // Checkerboard bg
+  bCtx.fillStyle='#888'; bCtx.fillRect(0,0,w,h);
+  const cs=16;
+  for(let yy=0;yy<h;yy+=cs) for(let xx=0;xx<w;xx+=cs) {
+    if((Math.floor(xx/cs)+Math.floor(yy/cs))%2===0) {
+      bCtx.fillStyle='#aaa'; bCtx.fillRect(xx,yy,cs,cs);
+    }
+  }
+  bCtx.save();
+  bCtx.translate(vp.x, vp.y);
+  bCtx.scale(vp.scale, vp.scale);
+  bCtx.drawImage(docCanvas, 0, 0);
+  bCtx.restore();
+  bCtx.restore();
+}
+
+function redrawTemp() {
+  const w=canvasW(), h=canvasH();
+  tCtx.clearRect(0,0,w,h);
+  if (strokeDirty) {
+    tCtx.save();
+    tCtx.translate(vp.x, vp.y);
+    tCtx.scale(vp.scale, vp.scale);
+    tCtx.globalAlpha = settings.opacity;
+    tCtx.drawImage(strokeCanvas, 0, 0);
+    tCtx.restore();
+  }
+}
+
+// Screen ↔ document coordinate mapping
+function screenToDoc(sx, sy) {
+  return [(sx - vp.x) / vp.scale, (sy - vp.y) / vp.scale];
+}
+
+// ── Settings ───────────────────────────────────────────────────────────
+const settings = {
+  brushSize: 15, opacity: 0.7, smoothing: 0.015,
+  prediction: 1.9, color: '#282828', eraseMode: false,
+  minCutoff: 0.148, beta: 0.0
+};
+
+function hexToRgb(hex) {
+  const n=parseInt(hex.replace('#',''),16);
+  return [(n>>16)&255,(n>>8)&255,n&255];
+}
+
+// ── Slider wiring ──────────────────────────────────────────────────────
+function wireSlider(id, valId, min, max, init, scale, decimals, setter) {
+  const sl=document.getElementById(id), lbl=document.getElementById(valId);
+  sl.value=init;
+  lbl.textContent = (init*scale).toFixed(decimals)+(decimals===0&&max>1?'':'');
+  sl.addEventListener('input',()=>{
+    const v=(+sl.value)*scale;
+    lbl.textContent = decimals===0?Math.round(v):v.toFixed(decimals);
+    setter(v);
+  });
+}
+wireSlider('sizeSlider',   'sizeVal',   1,  80,   15,  1,    0, v=>{ settings.brushSize=v; });
+wireSlider('opacitySlider','opacityVal',1, 100,   70,  1,    0, v=>{ settings.opacity=v/100; document.getElementById('opacityVal').textContent=Math.round(v)+'%'; });
+wireSlider('smoothSlider', 'smoothVal', 1, 100,   15, .001, 3, v=>settings.smoothing=v);   // default 15 * 0.001 = 0.015
+wireSlider('predictSlider','predictVal',0,  50,   19, .1,   1, v=>settings.prediction=v);  // default 19 * 0.1  = 1.9
+wireSlider('mincutSlider', 'mincutVal', 1, 500,   74, .002, 3, v=>{ settings.minCutoff=v; oefX.minCutoff=v; oefY.minCutoff=v; }); // default 74 * 0.002 = 0.148
+wireSlider('betaSlider',   'betaVal',   0, 500,    0, .001, 3, v=>{ settings.beta=v;      oefX.beta=v;      oefY.beta=v; });
+
+// Opacity label fix
+document.getElementById('opacitySlider').addEventListener('input', function() {
+  document.getElementById('opacityVal').textContent = this.value+'%';
+  settings.opacity = this.value/100;
+});
+
+// ── Eraser / Clear ─────────────────────────────────────────────────────
+document.getElementById('eraserBtn').addEventListener('click', function() {
+  settings.eraseMode = !settings.eraseMode;
+  this.classList.toggle('active', settings.eraseMode);
+});
+document.getElementById('clearBtn').addEventListener('click', ()=>{
+  docCtx.fillStyle='#fff'; docCtx.fillRect(0,0,DOC_W,DOC_H);
+  redrawBase();
+});
+
+// ── Drawing engine — exact port of the Python original ────────────────
+// Filter runs on DOC coords with a fake fixed-step clock, exactly as in Python
+const oefX = new OneEuroFilter(0.148, 0.0, 1.0);
+const oefY = new OneEuroFilter(0.148, 0.0, 1.0);
+
+const TICK = 1.0 / 120.0;   // matches Python TARGET_FPS=120
+
+let drawing     = false;
+let strokeDirty = false;
+let _t          = 0.0;       // fake monotonic clock, incremented by TICK each frame
+
+// All state in DOC space, exactly like Python self.smooth_x etc.
+let rawDocX  = 0, rawDocY  = 0;  // to_image() result updated each touch/mouse move
+let smoothX  = 0, smoothY  = 0;
+let lastDocX = 0, lastDocY = 0;
+let velX     = 0, velY     = 0;
+let rafId    = null;
+
+function stampLine(x0, y0, x1, y1) {
+  const dist  = Math.hypot(x1-x0, y1-y0);
+  const r     = settings.brushSize;
+  const steps = Math.max(1, Math.ceil(dist / Math.max(0.5, r * 0.05)));
+  const [rr,gg,bb] = hexToRgb(settings.color);
+
+  sCtx.save();
+  sCtx.fillStyle = settings.eraseMode ? '#ffffff' : `rgb(${rr},${gg},${bb})`;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    sCtx.beginPath();
+    sCtx.arc(x0+(x1-x0)*t, y0+(y1-y0)*t, r, 0, Math.PI*2);
+    sCtx.fill();
+  }
+  sCtx.restore();
+  strokeDirty = true;
+}
+
+function drawFrame() {
+  if (!drawing) return;
+
+  // Exact Python _draw_tick():
+  _t += TICK;
+
+  // 1. One Euro filter on doc coords with fake timestamp
+  const fx = oefX.filter(rawDocX, _t);
+  const fy = oefY.filter(rawDocY, _t);
+
+  // 2. Secondary smoothing
+  const oldSX = smoothX, oldSY = smoothY;
+  const alpha = settings.smoothing;
+  smoothX += (fx - smoothX) * alpha;
+  smoothY += (fy - smoothY) * alpha;
+
+  // 3. Velocity with heavy smoothing (from smoothed position, exactly as Python)
+  const instVX = smoothX - oldSX;
+  const instVY = smoothY - oldSY;
+  velX += (instVX - velX) * 0.12;
+  velY += (instVY - velY) * 0.12;
+
+  // 4. Predictive projection
+  const predX = smoothX + velX * settings.prediction * 10.0;
+  const predY = smoothY + velY * settings.prediction * 10.0;
+
+  // 5. Stamp
+  stampLine(lastDocX, lastDocY, predX, predY);
+  lastDocX = predX;
+  lastDocY = predY;
+
+  redrawTemp();
+  rafId = requestAnimationFrame(drawFrame);
+}
+
+function startDraw(sx, sy) {
+  drawing     = true;
+  strokeDirty = false;
+  _t          = 0.0;
+  sCtx.clearRect(0, 0, DOC_W, DOC_H);
+
+  oefX.reset();
+  oefY.reset();
+
+  const [dx, dy] = screenToDoc(sx, sy);
+  rawDocX = smoothX = lastDocX = dx;
+  rawDocY = smoothY = lastDocY = dy;
+  velX = velY = 0;
+
+  rafId = requestAnimationFrame(drawFrame);
+}
+
+function commitStroke() {
+  drawing=false;
+  if (rafId) { cancelAnimationFrame(rafId); rafId=null; }
+  if (!strokeDirty) return;
+
+  // Composite stroke onto doc with opacity
+  docCtx.save();
+  if (settings.eraseMode) {
+    docCtx.globalCompositeOperation = 'source-over';
+  } else {
+    docCtx.globalCompositeOperation = 'source-over';
+  }
+  docCtx.globalAlpha = settings.opacity;
+  docCtx.drawImage(strokeCanvas,0,0);
+  docCtx.restore();
+
+  sCtx.clearRect(0,0,DOC_W,DOC_H);
+  strokeDirty=false;
+  redrawBase();
+  redrawTemp();
+}
+
+// ── Touch handling — draw vs pinch ─────────────────────────────────────
+let activeTouches = {};
+let pinchStartDist = null, pinchStartScale = null;
+let pinchStartMid  = null, pinchStartVP    = null;
+
+function touchDist(a,b) {
+  return Math.hypot(a.clientX-b.clientX, a.clientY-b.clientY);
+}
+function touchMid(a,b) {
+  return [(a.clientX+b.clientX)/2, (a.clientY+b.clientY)/2-TB];
+}
+
+wrap.addEventListener('touchstart', e=>{
+  e.preventDefault();
+  for (const t of e.changedTouches) activeTouches[t.identifier]=t;
+
+  const ids=Object.keys(activeTouches);
+  if (ids.length===1) {
+    const t=activeTouches[ids[0]];
+    startDraw(t.clientX, t.clientY-TB);
+  } else if (ids.length===2) {
+    // Switch to pinch — cancel any drawing
+    if (drawing) commitStroke();
+    const [a,b]=[activeTouches[ids[0]], activeTouches[ids[1]]];
+    pinchStartDist  = touchDist(a,b);
+    pinchStartScale = vp.scale;
+    pinchStartMid   = touchMid(a,b);
+    pinchStartVP    = {x:vp.x, y:vp.y};
+  }
+},{passive:false});
+
+wrap.addEventListener('touchmove', e=>{
+  e.preventDefault();
+  for (const t of e.changedTouches) activeTouches[t.identifier]=t;
+
+  const ids=Object.keys(activeTouches);
+  if (ids.length===1 && drawing) {
+    const t=activeTouches[ids[0]];
+    const [dx,dy] = screenToDoc(t.clientX, t.clientY - TB);
+    rawDocX = dx; rawDocY = dy;
+  } else if (ids.length>=2) {
+    const [a,b]=[activeTouches[ids[0]], activeTouches[ids[1]]];
+    const dist=touchDist(a,b);
+    const mid=touchMid(a,b);
+
+    const newScale=Math.max(0.1,Math.min(20, pinchStartScale*(dist/pinchStartDist)));
+    // Zoom around midpoint
+    vp.x = mid[0] - (pinchStartMid[0]-pinchStartVP.x) * (newScale/pinchStartScale);
+    vp.y = mid[1] - (pinchStartMid[1]-pinchStartVP.y) * (newScale/pinchStartScale);
+    vp.scale=newScale;
+    redrawBase(); redrawTemp();
+  }
+},{passive:false});
+
+wrap.addEventListener('touchend', e=>{
+  e.preventDefault();
+  for (const t of e.changedTouches) delete activeTouches[t.identifier];
+  const ids=Object.keys(activeTouches);
+  if (ids.length<2) { pinchStartDist=null; }
+  if (ids.length===0 && drawing) commitStroke();
+},{passive:false});
+
+// ── Mouse ──────────────────────────────────────────────────────────────
+let mouseDown=false;
+wrap.addEventListener('mousedown', e=>{
+  if (e.button!==0) return;
+  mouseDown=true;
+  startDraw(e.clientX, e.clientY-TB);
+});
+wrap.addEventListener('mousemove', e=>{
+  if (!mouseDown) { updateCursor(e.clientX, e.clientY); return; }
+  const [dx,dy] = screenToDoc(e.clientX, e.clientY - TB);
+  rawDocX = dx; rawDocY = dy;
+  updateCursor(e.clientX, e.clientY);
+});
+wrap.addEventListener('mouseup',   ()=>{ if(mouseDown){mouseDown=false;commitStroke();}});
+wrap.addEventListener('mouseleave',()=>{ document.getElementById('cursor').style.display='none'; });
+wrap.addEventListener('mouseenter',()=>{ document.getElementById('cursor').style.display='block'; });
+
+// Mouse wheel zoom
+wrap.addEventListener('wheel', e=>{
+  e.preventDefault();
+  const factor = e.deltaY < 0 ? 1.1 : 0.9;
+  const mx=e.clientX, my=e.clientY-TB;
+  const docX=(mx-vp.x)/vp.scale, docY=(my-vp.y)/vp.scale;
+  vp.scale=Math.max(0.05,Math.min(20,vp.scale*factor));
+  vp.x=mx-docX*vp.scale; vp.y=my-docY*vp.scale;
+  redrawBase(); redrawTemp();
+},{passive:false});
+
+// ── Cursor ─────────────────────────────────────────────────────────────
+const cursorEl = document.getElementById('cursor');
+function updateCursor(x,y) {
+  const r=Math.max(4, settings.brushSize*vp.scale);
+  cursorEl.style.left=x+'px'; cursorEl.style.top=y+'px';
+  cursorEl.style.width=r*2+'px'; cursorEl.style.height=r*2+'px';
+}
+
+// ── Color Picker ───────────────────────────────────────────────────────
+const svCanvas=document.getElementById('svCanvas');
+const svCtx=svCanvas.getContext('2d');
+const hueSlider=document.getElementById('hueSlider');
+let picH=0,picS=0.8,picV=0.8,picPending='#282828';
+
+function hsvToRgb(h,s,v) {
+  const h6=h/60,i=Math.floor(h6),f=h6-i;
+  const p=v*(1-s),q=v*(1-s*f),t=v*(1-s*(1-f));
+  return [[v,t,p],[q,v,p],[p,v,t],[p,q,v],[t,p,v],[v,p,q]][i%6].map(x=>Math.round(x*255));
+}
+function rgbToHex(r,g,b){ return '#'+[r,g,b].map(x=>x.toString(16).padStart(2,'0')).join(''); }
+
+function drawSVCanvas() {
+  const w=svCanvas.offsetWidth||264, h=180;
+  svCanvas.width=w; svCanvas.height=h;
+  for(let x=0;x<w;x++){
+    const s=x/w;
+    const g=svCtx.createLinearGradient(x,0,x,h);
+    const [r1,g1,b1]=hsvToRgb(picH,s,1);
+    const [r2,g2,b2]=hsvToRgb(picH,s,0);
+    g.addColorStop(0,`rgb(${r1},${g1},${b1})`);
+    g.addColorStop(1,`rgb(${r2},${g2},${b2})`);
+    svCtx.fillStyle=g; svCtx.fillRect(x,0,1,h);
+  }
+  const cx=picS*w, cy=(1-picV)*h;
+  svCtx.strokeStyle='#fff'; svCtx.lineWidth=2;
+  svCtx.beginPath(); svCtx.arc(cx,cy,7,0,Math.PI*2); svCtx.stroke();
+  svCtx.strokeStyle='rgba(0,0,0,.6)'; svCtx.lineWidth=1;
+  svCtx.beginPath(); svCtx.arc(cx,cy,8,0,Math.PI*2); svCtx.stroke();
+  picPending = rgbToHex(...hsvToRgb(picH,picS,picV));
+  document.getElementById('previewSwatch').style.background=picPending;
+}
+
+function svCanvasInteract(e) {
+  const rect=svCanvas.getBoundingClientRect();
+  const cx=(e.clientX||(e.touches&&e.touches[0].clientX)||0)-rect.left;
+  const cy=(e.clientY||(e.touches&&e.touches[0].clientY)||0)-rect.top;
+  picS=Math.max(0,Math.min(1,cx/rect.width));
+  picV=Math.max(0,Math.min(1,1-cy/rect.height));
+  drawSVCanvas();
+}
+
+svCanvas.addEventListener('mousedown', e=>{ svCanvas._drag=true; svCanvasInteract(e); });
+svCanvas.addEventListener('mousemove', e=>{ if(svCanvas._drag) svCanvasInteract(e); });
+svCanvas.addEventListener('mouseup',   ()=>svCanvas._drag=false);
+svCanvas.addEventListener('touchstart',e=>{ e.preventDefault(); svCanvasInteract(e); },{passive:false});
+svCanvas.addEventListener('touchmove', e=>{ e.preventDefault(); svCanvasInteract(e); },{passive:false});
+
+hueSlider.addEventListener('input',()=>{ picH=+hueSlider.value; drawSVCanvas(); });
+
+const colorBtn=document.getElementById('colorBtn');
+colorBtn.style.background=settings.color;
+
+colorBtn.addEventListener('click',()=>{
+  document.getElementById('pickerOverlay').classList.add('open');
+  drawSVCanvas();
+});
+document.getElementById('cancelPicker').addEventListener('click',()=>{
+  document.getElementById('pickerOverlay').classList.remove('open');
+});
+document.getElementById('okPicker').addEventListener('click',()=>{
+  settings.color=picPending;
+  colorBtn.style.background=picPending;
+  settings.eraseMode=false;
+  document.getElementById('eraserBtn').classList.remove('active');
+  document.getElementById('pickerOverlay').classList.remove('open');
+});
+document.querySelectorAll('.sw').forEach(s=>{
+  s.addEventListener('click',()=>{
+    settings.color=s.dataset.hex;
+    colorBtn.style.background=s.dataset.hex;
+    settings.eraseMode=false;
+    document.getElementById('eraserBtn').classList.remove('active');
+    document.getElementById('pickerOverlay').classList.remove('open');
+  });
+});
+
+// ── Init ───────────────────────────────────────────────────────────────
+resizeCanvases();
+
+// Fit doc to screen initially
+function fitDoc() {
+  const sw=canvasW(), sh=canvasH();
+  vp.scale=Math.min(sw/DOC_W, sh/DOC_H);
+  vp.x=(sw-DOC_W*vp.scale)/2;
+  vp.y=(sh-DOC_H*vp.scale)/2;
+  redrawBase();
+}
+fitDoc();
+
+// Service worker
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
