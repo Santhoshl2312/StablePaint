@@ -124,7 +124,21 @@
   #cancelPicker { background:var(--btn); color:var(--text); }
   #okPicker { background:var(--accent); color:#fff; font-weight:600; }
 
-  /* ── Cursor ── */
+  /* ── Eyedropper cursor ── */
+  #eyedropperPreview {
+    position:fixed; pointer-events:none; z-index:300;
+    width:40px; height:40px; border-radius:50%;
+    border:3px solid #fff; box-shadow:0 0 0 2px rgba(0,0,0,.5), 0 2px 8px rgba(0,0,0,.4);
+    transform:translate(-50%,-50%); display:none;
+  }
+  #eyedropperLabel {
+    position:fixed; pointer-events:none; z-index:301;
+    background:rgba(0,0,0,.75); color:#fff; font-size:10px;
+    padding:2px 6px; border-radius:4px; transform:translate(-50%,16px);
+    display:none; white-space:nowrap;
+  }
+  /* ── Undo/Redo button states ── */
+  .btn:disabled { opacity:0.35; cursor:default; }
   #cursor { position:fixed; pointer-events:none; z-index:300; border:1.5px solid rgba(0,0,0,.6);
     border-radius:50%; transform:translate(-50%,-50%); display:none;
     box-shadow:0 0 0 1px rgba(255,255,255,.4); }
@@ -135,9 +149,13 @@
 <!-- ── Top toolbar ── -->
 <div id="toolbar">
   <span id="toolbar-title">ProPainter</span>
+  <button class="btn" id="undoBtn" title="Undo (Ctrl+Z)">↩</button>
+  <button class="btn" id="redoBtn" title="Redo (Ctrl+Y)">↪</button>
   <button class="btn" id="eraserBtn">Eraser</button>
   <button id="colorBtn"></button>
   <button class="btn" id="clearBtn">Clear</button>
+  <button class="btn" id="saveBtn">Save</button>
+  <label class="btn" id="loadLabel" title="Load Image">Load<input type="file" id="loadFile" accept="image/*" style="display:none"></label>
   <button id="menuToggle" title="Settings">☰</button>
 </div>
 
@@ -188,6 +206,8 @@
 </div>
 
 <div id="cursor"></div>
+<div id="eyedropperPreview"></div>
+<div id="eyedropperLabel"></div>
 
 <div id="pickerOverlay">
   <div id="pickerBox">
@@ -280,6 +300,8 @@ function resizeCanvases() {
   });
   bCtx.scale(DPR,DPR);
   tCtx.scale(DPR,DPR);
+  bCtx.imageSmoothingEnabled = false;
+  tCtx.imageSmoothingEnabled = false;
   redrawBase();
 }
 window.addEventListener('resize', resizeCanvases);
@@ -290,6 +312,46 @@ const docCanvas = document.createElement('canvas');
 docCanvas.width = DOC_W; docCanvas.height = DOC_H;
 const docCtx = docCanvas.getContext('2d');
 docCtx.fillStyle = '#fff'; docCtx.fillRect(0,0,DOC_W,DOC_H);
+
+// ── Undo / Redo ────────────────────────────────────────────────────────
+const MAX_HISTORY = 30;
+let undoStack = [];
+let redoStack = [];
+
+function saveHistory() {
+  const snap = docCtx.getImageData(0, 0, DOC_W, DOC_H);
+  undoStack.push(snap);
+  if (undoStack.length > MAX_HISTORY) undoStack.shift();
+  redoStack = [];
+  updateUndoRedoBtns();
+}
+
+function undo() {
+  if (!undoStack.length) return;
+  const current = docCtx.getImageData(0, 0, DOC_W, DOC_H);
+  redoStack.push(current);
+  docCtx.putImageData(undoStack.pop(), 0, 0);
+  updateUndoRedoBtns();
+  redrawBase();
+}
+
+function redo() {
+  if (!redoStack.length) return;
+  const current = docCtx.getImageData(0, 0, DOC_W, DOC_H);
+  undoStack.push(current);
+  docCtx.putImageData(redoStack.pop(), 0, 0);
+  updateUndoRedoBtns();
+  redrawBase();
+}
+
+function updateUndoRedoBtns() {
+  document.getElementById('undoBtn').disabled = !undoStack.length;
+  document.getElementById('redoBtn').disabled = !redoStack.length;
+}
+
+// Save history snapshot before initial clear
+saveHistory();
+updateUndoRedoBtns();
 
 // Temp stroke layer (same size as doc)
 const strokeCanvas = document.createElement('canvas');
@@ -311,6 +373,7 @@ function redrawBase() {
   bCtx.save();
   bCtx.translate(vp.x, vp.y);
   bCtx.scale(vp.scale, vp.scale);
+  bCtx.imageSmoothingEnabled = false;
   bCtx.drawImage(docCanvas, 0, 0);
   bCtx.restore();
   bCtx.restore();
@@ -324,6 +387,7 @@ function redrawTemp() {
     tCtx.translate(vp.x, vp.y);
     tCtx.scale(vp.scale, vp.scale);
     tCtx.globalAlpha = settings.opacity;
+    tCtx.imageSmoothingEnabled = false;
     tCtx.drawImage(strokeCanvas, 0, 0);
     tCtx.restore();
   }
@@ -376,6 +440,7 @@ document.getElementById('eraserBtn').addEventListener('click', function() {
   this.classList.toggle('active', settings.eraseMode);
 });
 document.getElementById('clearBtn').addEventListener('click', ()=>{
+  saveHistory();
   docCtx.fillStyle='#fff'; docCtx.fillRect(0,0,DOC_W,DOC_H);
   redrawBase();
 });
@@ -472,6 +537,7 @@ function commitStroke() {
   drawing=false;
   if (rafId) { cancelAnimationFrame(rafId); rafId=null; }
   if (!strokeDirty) return;
+  saveHistory();
 
   // Composite stroke onto doc with opacity
   docCtx.save();
@@ -664,6 +730,83 @@ document.querySelectorAll('.sw').forEach(s=>{
     document.getElementById('eraserBtn').classList.remove('active');
     document.getElementById('pickerOverlay').classList.remove('open');
   });
+});
+
+// ── Undo / Redo buttons ────────────────────────────────────────────────
+document.getElementById('undoBtn').addEventListener('click', undo);
+document.getElementById('redoBtn').addEventListener('click', redo);
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
+  if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || (e.key === 'z' && e.shiftKey))) { e.preventDefault(); redo(); }
+});
+
+// ── Right-click eyedropper ─────────────────────────────────────────────
+const eyePreview = document.getElementById('eyedropperPreview');
+const eyeLabel   = document.getElementById('eyedropperLabel');
+
+function getDocPixelColor(sx, sy) {
+  const [dx, dy] = screenToDoc(sx, sy - TB);
+  const ix = Math.round(dx), iy = Math.round(dy);
+  if (ix < 0 || iy < 0 || ix >= DOC_W || iy >= DOC_H) return null;
+  const d = docCtx.getImageData(ix, iy, 1, 1).data;
+  return rgbToHex(d[0], d[1], d[2]);
+}
+
+wrap.addEventListener('contextmenu', e => {
+  e.preventDefault();
+  const col = getDocPixelColor(e.clientX, e.clientY);
+  if (col) {
+    settings.color = col;
+    settings.eraseMode = false;
+    colorBtn.style.background = col;
+    document.getElementById('eraserBtn').classList.remove('active');
+    // Brief flash to confirm pick
+    eyePreview.style.left = e.clientX + 'px';
+    eyePreview.style.top  = e.clientY + 'px';
+    eyeLabel.style.left   = e.clientX + 'px';
+    eyeLabel.style.top    = e.clientY + 'px';
+    eyePreview.style.background = col;
+    eyeLabel.textContent = col;
+    eyePreview.style.display = 'block';
+    eyeLabel.style.display = 'block';
+    clearTimeout(eyePreview._hideTimer);
+    eyePreview._hideTimer = setTimeout(() => {
+      eyePreview.style.display = 'none';
+      eyeLabel.style.display = 'none';
+    }, 600);
+  }
+});
+
+// ── Save image ─────────────────────────────────────────────────────────
+document.getElementById('saveBtn').addEventListener('click', () => {
+  const link = document.createElement('a');
+  link.download = 'propainter-' + new Date().toISOString().slice(0,10) + '.png';
+  link.href = docCanvas.toDataURL('image/png');
+  link.click();
+});
+
+// ── Load image ─────────────────────────────────────────────────────────
+document.getElementById('loadFile').addEventListener('change', e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = ev => {
+    const img = new Image();
+    img.onload = () => {
+      saveHistory();
+      docCtx.fillStyle = '#fff';
+      docCtx.fillRect(0, 0, DOC_W, DOC_H);
+      // Scale to fit within DOC dimensions while preserving aspect ratio
+      const scale = Math.min(DOC_W / img.width, DOC_H / img.height, 1);
+      const w = img.width * scale, h = img.height * scale;
+      const ox = (DOC_W - w) / 2, oy = (DOC_H - h) / 2;
+      docCtx.drawImage(img, ox, oy, w, h);
+      redrawBase();
+    };
+    img.src = ev.target.result;
+  };
+  reader.readAsDataURL(file);
+  e.target.value = '';
 });
 
 // ── Init ───────────────────────────────────────────────────────────────
